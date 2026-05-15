@@ -1,0 +1,228 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>原型 Agent 工作台</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <style>
+    .agent-card { animation: slideIn 0.4s ease forwards; opacity: 0; }
+    @keyframes slideIn { to { opacity: 1; transform: translateY(0); } from { opacity: 0; transform: translateY(12px); } }
+    .tab-active { background: #2563eb; color: white; }
+    pre { white-space: pre-wrap; word-break: break-word; }
+    iframe { border: none; width: 100%; height: 600px; border-radius: 12px; }
+  </style>
+</head>
+<body class="bg-slate-50 min-h-screen text-slate-800">
+
+  <div class="max-w-2xl mx-auto px-4 py-8">
+
+    <!-- Header -->
+    <div class="mb-8">
+      <h1 class="text-2xl font-black text-slate-900">原型 Agent 工作台</h1>
+      <p class="text-sm text-slate-400 mt-1">多视角思考 · 自动生成 HTML 原型 · 知识沉淀</p>
+    </div>
+
+    <!-- Input -->
+    <div class="bg-white rounded-2xl p-5 shadow-sm border border-slate-100 mb-6">
+      <textarea id="request" rows="3"
+        class="w-full bg-slate-50 rounded-xl p-4 text-sm outline-none resize-none"
+        placeholder="描述你的原型方向，例如：一个帮助健身新手制定计划的 App"></textarea>
+      <button onclick="generate()"
+        class="mt-3 w-full bg-blue-600 text-white py-3 rounded-xl font-bold text-sm active:scale-95 transition-transform">
+        启动多 Agent 分析
+      </button>
+    </div>
+
+    <!-- Status -->
+    <div id="status" class="hidden mb-4 text-center text-sm text-slate-400">
+      <div class="inline-flex items-center gap-2">
+        <svg class="animate-spin w-4 h-4 text-blue-500" fill="none" viewBox="0 0 24 24">
+          <circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4"/>
+          <path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8v8z"/>
+        </svg>
+        <span id="status-text">5 个 Agent 并行思考中...</span>
+      </div>
+    </div>
+
+    <!-- Tabs -->
+    <div id="result-area" class="hidden">
+      <div class="flex gap-2 mb-4 flex-wrap">
+        <button onclick="showTab('agents')" id="tab-agents" class="tab-active px-4 py-2 rounded-xl text-xs font-bold transition-all">Agent 分析</button>
+        <button onclick="showTab('debate')" id="tab-debate" class="px-4 py-2 rounded-xl text-xs font-bold bg-white border transition-all">争议辩论</button>
+        <button onclick="showTab('prototype')" id="tab-prototype" class="px-4 py-2 rounded-xl text-xs font-bold bg-white border transition-all">HTML 原型</button>
+        <button onclick="showTab('insights')" id="tab-insights" class="px-4 py-2 rounded-xl text-xs font-bold bg-white border transition-all">知识沉淀</button>
+        <button onclick="showTab('history')" id="tab-history" class="px-4 py-2 rounded-xl text-xs font-bold bg-white border transition-all">历史</button>
+      </div>
+
+      <!-- Agent outputs -->
+      <div id="panel-agents" class="space-y-3"></div>
+
+      <!-- Debate -->
+      <div id="panel-debate" class="hidden">
+        <div class="bg-white rounded-2xl p-5 border border-orange-100 shadow-sm">
+          <div class="flex items-center gap-2 mb-3">
+            <span class="text-orange-500 text-lg">⚡</span>
+            <h3 class="font-bold text-sm">核心争议点</h3>
+          </div>
+          <pre id="debate-content" class="text-xs text-slate-600 leading-relaxed"></pre>
+        </div>
+      </div>
+
+      <!-- Prototype preview -->
+      <div id="panel-prototype" class="hidden space-y-3">
+        <div class="flex gap-2">
+          <button onclick="showCode(false)" id="btn-preview" class="tab-active px-4 py-2 rounded-xl text-xs font-bold">预览</button>
+          <button onclick="showCode(true)" id="btn-code" class="px-4 py-2 rounded-xl text-xs font-bold bg-white border">查看代码</button>
+          <button onclick="downloadHtml()" class="ml-auto px-4 py-2 rounded-xl text-xs font-bold bg-slate-100">下载 HTML</button>
+        </div>
+        <div id="preview-container" class="bg-white rounded-2xl overflow-hidden shadow-sm border">
+          <iframe id="preview-frame"></iframe>
+        </div>
+        <div id="code-container" class="hidden bg-slate-900 rounded-2xl p-4 overflow-auto max-h-96">
+          <pre id="code-content" class="text-xs text-green-300"></pre>
+        </div>
+      </div>
+
+      <!-- Insights -->
+      <div id="panel-insights" class="hidden space-y-2" id="insights-list"></div>
+
+      <!-- History -->
+      <div id="panel-history" class="hidden space-y-3" id="history-list"></div>
+    </div>
+
+  </div>
+
+  <script>
+    const COLORS = {
+      user: 'blue',
+      business: 'purple',
+      critic: 'red',
+      boundary: 'green',
+      competitor: 'amber'
+    };
+
+    const ICONS = {
+      '用户视角': '👤',
+      '业务视角': '💼',
+      '批判视角': '🔥',
+      'MVP边界': '🎯',
+      '竞品视角': '🔍'
+    };
+
+    let currentHtml = '';
+
+    async function generate() {
+      const request = document.getElementById('request').value.trim();
+      if (!request) return alert('请输入原型方向');
+
+      document.getElementById('status').classList.remove('hidden');
+      document.getElementById('result-area').classList.add('hidden');
+      document.getElementById('status-text').textContent = '5 个 Agent 并行思考中...';
+
+      try {
+        const res = await fetch('/api/generate', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ request })
+        });
+
+        if (!res.ok) {
+          const err = await res.json();
+          throw new Error(err.error || '请求失败');
+        }
+
+        document.getElementById('status-text').textContent = 'Opus 综合生成原型中...';
+        const data = await res.json();
+
+        currentHtml = data.html;
+        renderResults(data);
+        document.getElementById('status').classList.add('hidden');
+        document.getElementById('result-area').classList.remove('hidden');
+        showTab('agents');
+      } catch (err) {
+        document.getElementById('status').classList.add('hidden');
+        alert('出错了：' + err.message);
+      }
+    }
+
+    function renderResults(data) {
+      // Agent cards
+      const agentPanel = document.getElementById('panel-agents');
+      agentPanel.innerHTML = data.agentOutputs.map((a, i) => {
+        const icon = ICONS[a.name] || '🤖';
+        return `
+          <div class="agent-card bg-white rounded-2xl p-5 border shadow-sm" style="animation-delay:${i * 0.1}s">
+            <div class="flex items-center gap-2 mb-3">
+              <span class="text-xl">${icon}</span>
+              <h3 class="font-bold text-sm">${a.name}</h3>
+            </div>
+            <pre class="text-xs text-slate-600 leading-relaxed">${a.content}</pre>
+          </div>`;
+      }).join('');
+
+      // Debate
+      document.getElementById('debate-content').textContent = data.debate;
+
+      // Prototype
+      const frame = document.getElementById('preview-frame');
+      const blob = new Blob([data.html], { type: 'text/html' });
+      frame.src = URL.createObjectURL(blob);
+      document.getElementById('code-content').textContent = data.html;
+
+      // Insights
+      const insightsPanel = document.getElementById('panel-insights');
+      insightsPanel.innerHTML = data.insights?.length
+        ? data.insights.map(s => `
+            <div class="bg-white rounded-xl p-4 border border-blue-50 flex gap-3 items-start shadow-sm">
+              <span class="text-blue-500 mt-0.5">💡</span>
+              <p class="text-sm text-slate-700">${s}</p>
+            </div>`).join('')
+        : '<p class="text-sm text-slate-400 text-center py-4">暂无沉淀</p>';
+    }
+
+    function showTab(tab) {
+      ['agents','debate','prototype','insights','history'].forEach(t => {
+        document.getElementById('panel-' + t).classList.add('hidden');
+        const btn = document.getElementById('tab-' + t);
+        if (btn) btn.classList.remove('tab-active'), btn.classList.add('bg-white', 'border');
+      });
+      document.getElementById('panel-' + tab).classList.remove('hidden');
+      const activeBtn = document.getElementById('tab-' + tab);
+      if (activeBtn) activeBtn.classList.add('tab-active'), activeBtn.classList.remove('bg-white', 'border');
+
+      if (tab === 'history') loadHistory();
+    }
+
+    async function loadHistory() {
+      const panel = document.getElementById('panel-history');
+      panel.innerHTML = '<p class="text-sm text-slate-400 text-center py-4">加载中...</p>';
+      try {
+        const res = await fetch('/api/history');
+        const data = await res.json();
+        if (!data.length) { panel.innerHTML = '<p class="text-sm text-slate-400 text-center py-4">暂无历史记录</p>'; return; }
+        panel.innerHTML = data.map(p => `
+          <div class="bg-white rounded-2xl p-4 border shadow-sm">
+            <p class="text-xs text-slate-400">${new Date(p.created_at).toLocaleString('zh-CN')}</p>
+            <p class="font-bold text-sm mt-1">${p.user_request}</p>
+            ${p.key_insights?.length ? `<div class="mt-2 flex flex-wrap gap-1">${p.key_insights.slice(0,2).map(i => `<span class="text-[10px] bg-blue-50 text-blue-600 px-2 py-0.5 rounded-full">${i.slice(0,30)}...</span>`).join('')}</div>` : ''}
+          </div>`).join('');
+      } catch { panel.innerHTML = '<p class="text-sm text-red-400 text-center py-4">加载失败（需配置 Supabase）</p>'; }
+    }
+
+    function showCode(show) {
+      document.getElementById('preview-container').classList.toggle('hidden', show);
+      document.getElementById('code-container').classList.toggle('hidden', !show);
+      document.getElementById('btn-preview').className = !show ? 'tab-active px-4 py-2 rounded-xl text-xs font-bold' : 'px-4 py-2 rounded-xl text-xs font-bold bg-white border';
+      document.getElementById('btn-code').className = show ? 'tab-active px-4 py-2 rounded-xl text-xs font-bold' : 'px-4 py-2 rounded-xl text-xs font-bold bg-white border';
+    }
+
+    function downloadHtml() {
+      const a = document.createElement('a');
+      a.href = URL.createObjectURL(new Blob([currentHtml], { type: 'text/html' }));
+      a.download = 'prototype.html';
+      a.click();
+    }
+  </script>
+</body>
+</html>
